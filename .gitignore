@@ -1,0 +1,10 @@
+build/
+cmake-build-*/
+.DS_Store
+*.user
+*.suo
+*.sln
+*.vcxproj*
+.vs/
+.vscode/
+dist/

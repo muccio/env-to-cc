@@ -1,0 +1,96 @@
+name: Build & Release Env2CC
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build:
+    name: Build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact_name: Env2CC-Linux-x64-VST3
+            archive_ext: tar.gz
+          - os: macos-latest
+            artifact_name: Env2CC-macOS-Universal-VST3-AU
+            archive_ext: zip
+          - os: windows-latest
+            artifact_name: Env2CC-Windows-x64-VST3
+            archive_ext: zip
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libasound2-dev libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxcomposite-dev libfreetype-dev libfontconfig1-dev libgl1-mesa-dev
+
+      - name: Configure CMake
+        run: |
+          if [ "${{ runner.os }}" = "macOS" ]; then
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+          else
+            cmake -B build -DCMAKE_BUILD_TYPE=Release
+          fi
+        shell: bash
+
+      - name: Build VST3 and Tests
+        run: cmake --build build --config Release --parallel
+
+      - name: Run DSP Unit Tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package Artifacts (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p dist
+          tar -czf "dist/${{ matrix.artifact_name }}.tar.gz" -C build/Env2CC_artefacts/Release/VST3 Env2CC.vst3
+
+      - name: Package Artifacts (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p dist/pkg
+          cp -R build/Env2CC_artefacts/Release/VST3/Env2CC.vst3 dist/pkg/
+          cp -R build/Env2CC_artefacts/Release/AU/Env2CC.component dist/pkg/
+          (cd dist/pkg && zip -r "../${{ matrix.artifact_name }}.zip" .)
+
+      - name: Package Artifacts (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build\Env2CC_artefacts\Release\VST3\Env2CC.vst3" -DestinationPath "dist\${{ matrix.artifact_name }}.zip"
+
+      - name: Upload Build Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact_name }}
+          path: dist/${{ matrix.artifact_name }}.${{ matrix.archive_ext }}
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: release-assets/*
+          generate_release_notes: true
